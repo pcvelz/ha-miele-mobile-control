@@ -257,6 +257,55 @@ def test_paused_does_not_close_the_record():
     assert tracker.update(5, now=NOW + 6 * 60, state={"Status": 5}) is record
 
 
+# ---------- rinse hold (Status 11) ----------
+
+
+def test_rinse_hold_keeps_the_wash_record_open():
+    """5 -> 11 -> 5 -> 7 is ONE record, timed from the real start."""
+    tracker = washer.WashTracker()
+    record = tracker.update(5, now=NOW, state={"Status": 5})
+    assert tracker.update(11, now=NOW + 130 * 60, state={"Status": 11}) is record
+    assert tracker.update(11, now=NOW + 168 * 60, state={"Status": 11}) is record
+    assert tracker.update(5, now=NOW + 169 * 60, state={"Status": 5}) is record
+    closed = tracker.update(7, now=NOW + 190 * 60, state={"Status": 7})
+    assert closed is record
+    assert closed.state == washer.WASH_FINISHED
+    assert closed.started == NOW
+    assert closed.finished == NOW + 190 * 60
+    assert closed.duration == 190  # the hold counts as washing time
+
+
+def test_rinse_hold_then_off_closes_as_interrupted():
+    tracker = washer.WashTracker()
+    record = tracker.update(5, now=NOW, state={"Status": 5})
+    assert tracker.update(11, now=NOW + 130 * 60, state={"Status": 11}) is record
+    closed = tracker.update(1, now=NOW + 150 * 60, state={"Status": 1})
+    assert closed is record
+    assert closed.state == washer.WASH_INTERRUPTED
+    assert closed.started == NOW
+    assert closed.duration == 150
+
+
+def test_rinse_hold_alone_opens_no_record():
+    tracker = washer.WashTracker()
+    assert tracker.update(11, now=NOW, state={"Status": 11}) is None
+    assert tracker.record is None
+    assert tracker.update(11, now=NOW + 60, state={"Status": 11}) is None
+    assert tracker.update(7, now=NOW + 120, state={"Status": 7}) is None
+    assert tracker.record is None
+
+
+def test_rinse_hold_is_a_known_status_with_a_name():
+    from custom_components.miele_mobile_control import const
+
+    assert const.status_name(11) == "rinse_hold"
+    assert "rinse_hold" in const.STATUS_STATES
+    component = REPO_ROOT / "custom_components" / "miele_mobile_control"
+    for name in ("strings.json", "translations/en.json"):
+        strings = json.loads((component / name).read_text())
+        assert strings["entity"]["sensor"]["status"]["state"]["rinse_hold"]
+
+
 def test_cancelled_waiting_closes_as_interrupted(fixtures):
     """Waiting to start, then back to program selected: the wash never ran."""
     tracker = washer.WashTracker()

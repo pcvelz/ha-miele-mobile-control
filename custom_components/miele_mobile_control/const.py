@@ -42,8 +42,9 @@ SERVICE_SET_PROGRAM: Final = "set_program"
 #
 # Codes 1-5 were observed on the real machine. Codes 6, 7 and 8 are taken
 # from Miele's public 3rd Party API documentation and are UNVERIFIED on a
-# real appliance; every code not in this mapping (including 0) reports as
-# "unknown".
+# real appliance; code 11 "rinse hold" is taken from Home Assistant core's
+# Miele integration and is likewise UNVERIFIED on the WSI863. Every code not
+# in this mapping (including 0) reports as "unknown".
 STATUS_CODES: Final = {
     1: "off",
     2: "on",
@@ -54,6 +55,8 @@ STATUS_CODES: Final = {
     6: "paused",
     7: "finished",
     8: "failure",
+    # Unverified, from Home Assistant core's Miele integration:
+    11: "rinse_hold",
 }
 
 # Every value the status sensor can report (options of its enum device
@@ -65,6 +68,7 @@ STATUS_STATES: Final = (
     "waiting_to_start",
     "running",
     "paused",
+    "rinse_hold",
     "finished",
     "failure",
     "unknown",

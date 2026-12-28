@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.1
+
+A rinse hold no longer splits a wash into fragments.
+
+- **`sensor.<machine>_status` knows rinse hold** (Status 11, taken from Home Assistant
+  core's Miele integration; not yet read on the WSI863). Previously it showed
+  "unknown", and because no code knew it, the hold closed the wash record and the
+  power measurement: only the minutes after the hold survived, stored as if they were
+  the whole program.
+- **A wash standing still in the rinse water stays one wash.** 5 → 11 → 5 → 7 is one
+  record, `finished`, timed from the real start; switching off during the hold
+  (5 → 11 → 1) closes it as `interrupted`, like any other end.
+- **Measured runs leave out the hold minutes.** How long the washer holds is the
+  user's choice, not part of the program: a stored run keeps the washing minutes only
+  (`hold_at` marks where the hold sat; `kwh` still comes from the energy meter over
+  the whole wash). A wash that is still running is still drawn against the clock, hold
+  included, and a Home Assistant restart during the hold keeps it. A washer first seen
+  while it holds is skipped, like one first seen mid-wash.
+- **Stored data migrates to version 2 on load:** runs that are certainly hold
+  fragments of version 1 (shorter than 30 minutes, and not QuickPowerWash, which
+  really is that short) are dropped; everything else is kept.
+
 ## 0.2.0
 
 Laundry liquid (TwinDos) control, and a start time the washer keeps itself.

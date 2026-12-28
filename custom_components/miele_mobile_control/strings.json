@@ -122,6 +122,7 @@
           "waiting_to_start": "Waiting to start",
           "running": "Running",
           "paused": "Paused",
+          "rinse_hold": "Rinse hold",
           "finished": "Finished",
           "failure": "Failure",
           "unknown": "Unknown"

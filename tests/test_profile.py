@@ -88,6 +88,26 @@ def run_wash(samples, *, end, end_status=7, rec=None, energy=None, waiting_from=
     return recorder, result
 
 
+def drive_wash(samples, *statuses, rec=None, energy=None):
+    """Drive a recorder through explicit (time, Status) events in order."""
+    rec = rec or record()
+    recorder = profile.PowerRecorder()
+    events = [(t, 1, "power", v) for t, v in samples]
+    events += [(t, 1, "energy", v) for t, v in (energy or [])]
+    events += [(t, 2, "status", s) for t, s in statuses]
+    result = None
+    for t, _, kind, value in sorted(events, key=lambda e: (e[0], e[1])):
+        if kind == "power":
+            recorder.power(t, value)
+        elif kind == "energy":
+            recorder.energy(t, value)
+        else:
+            out = recorder.status(value, now=t, record=rec)
+            if out is not None:
+                result = out
+    return recorder, result
+
+
 # ---------- WITH the plug: per-minute averaging ----------
 
 
@@ -228,6 +248,163 @@ def test_snapshot_of_a_running_wash():
     assert snap.minutes == 2
     assert snap.wh == pytest.approx([1.0, 1.0])
     assert snap.finished is False
+
+
+# ---------- rinse hold (Status 11) ----------
+
+
+def test_rinse_hold_keeps_one_run_and_drops_the_hold_minutes():
+    """140 min washing + 37 min hold + 13 min rest is stored as 153 minutes."""
+    _, run = drive_wash(
+        [(S, 600.0)],
+        (S, 5), (S + 140 * 60, 11), (S + 177 * 60, 5), (S + 190 * 60, 7),
+    )
+    assert run.finished is True
+    assert run.minutes == 153
+    assert len(run.wh) == 153
+    assert run.hold_at == 140
+    assert run.key == profile.profile_key(record())
+    assert run.storable
+
+
+def test_two_rinse_holds_drop_both_hold_ranges():
+    _, run = drive_wash(
+        [(S, 600.0)],
+        (S, 5), (S + 100 * 60, 11), (S + 110 * 60, 5),
+        (S + 130 * 60, 11), (S + 135 * 60, 5), (S + 150 * 60, 7),
+    )
+    assert run.minutes == 135  # 150 wall minutes - 10 - 5 hold minutes
+    assert run.hold_at == 100
+
+
+def test_a_minute_only_partly_inside_the_hold_is_kept():
+    _, run = drive_wash(
+        [(S, 600.0)],
+        (S, 5), (S + 100 * 60 + 30, 11), (S + 110 * 60, 5), (S + 120 * 60, 7),
+    )
+    # minute 100 is half washing, half hold: kept; minutes 101-109 go.
+    assert run.minutes == 111
+    assert run.hold_at == 101
+
+
+def test_paused_minutes_are_kept_even_around_a_hold():
+    _, run = drive_wash(
+        [(S, 600.0)],
+        (S, 5), (S + 10 * 60, 6), (S + 20 * 60, 5),
+        (S + 30 * 60, 11), (S + 35 * 60, 5), (S + 50 * 60, 7),
+    )
+    assert run.minutes == 45  # 50 wall minutes - 5 hold minutes
+    assert run.hold_at == 30
+
+
+def test_wash_without_a_hold_is_stored_exactly_as_before():
+    _, run = drive_wash([(S, 60.0)], (S, 5), (S + 10 * 60, 7))
+    assert run.minutes == 10
+    assert run.wh == pytest.approx([1.0] * 10)
+    assert run.hold_at is None
+    assert run.storable
+
+
+def test_hold_then_off_closes_as_one_interrupted_run():
+    _, run = drive_wash(
+        [(S, 600.0)],
+        (S, 5), (S + 140 * 60, 11), (S + 150 * 60, 1),
+    )
+    assert run.finished is False
+    assert not run.storable
+
+
+def test_rinse_hold_alone_opens_no_recording():
+    recorder = profile.PowerRecorder()
+    recorder.power(S, 600.0)
+    assert recorder.status(11, now=S, record=record()) is None
+    assert recorder.recording is None
+    assert recorder.status(11, now=S + 600, record=record()) is None
+    assert recorder.recording is None
+
+
+def test_missing_minutes_count_over_the_stored_minutes():
+    _, run = drive_wash(
+        [(S, 600.0), (S + 45 * 60, None), (S + 46 * 60, 600.0)],
+        (S, 5), (S + 30 * 60, 11), (S + 35 * 60, 5), (S + 50 * 60, 7),
+        energy=[(S - 10, 2.500), (S + 49 * 60, 2.612)],
+    )
+    assert run.minutes == 45
+    assert run.missing == 1
+    assert run.from_meter is True
+    assert run.kwh == pytest.approx(0.112)  # the meter saw the whole wash
+    assert run.storable
+
+
+def test_snapshot_during_hold_keeps_all_minutes():
+    recorder = profile.PowerRecorder()
+    recorder.power(S, 600.0)
+    recorder.status(5, now=S, record=record())
+    recorder.status(11, now=S + 10 * 60, record=record())
+    snap = recorder.snapshot(S + 15 * 60)
+    assert snap.minutes == 15  # drawn against the clock, hold included
+    assert len(snap.wh) == 15
+    assert snap.hold_at is None
+    assert snap.finished is False
+    # the open recording is untouched by the snapshot
+    assert recorder.recording is not None
+
+
+def test_restart_during_hold_keeps_the_hold():
+    recorder = profile.PowerRecorder()
+    rec = record()
+    recorder.power(S, 600.0)
+    recorder.status(5, now=S, record=rec)
+    recorder.status(11, now=S + 140 * 60, record=rec)
+    saved = recorder.to_dict(now=S + 150 * 60)
+
+    restored = profile.PowerRecorder.from_dict(saved)
+    assert restored.recording is not None
+    assert restored.recording.hold_start == S + 140 * 60
+    restored.power(S + 160 * 60, 600.0)
+    restored.status(5, now=S + 177 * 60, record=rec)
+    run = restored.status(7, now=S + 190 * 60, record=rec)
+    assert run.minutes == 153
+    assert run.hold_at == 140
+
+
+def test_join_during_hold_skips_the_wash():
+    """First seen while standing in the rinse water: the start was missed."""
+    recorder = profile.PowerRecorder()
+    recorder.power(S, 600.0)
+    recorder.join(11)
+    assert recorder.blind is True
+    assert recorder.status(11, now=S, record=record()) is None
+    assert recorder.status(5, now=S + 10 * 60, record=record()) is None
+    assert recorder.status(7, now=S + 20 * 60, record=record()) is None
+    assert recorder.recording is None
+    # the next wash, seen from its start, is measured
+    recorder.status(5, now=S + 30 * 60, record=record())
+    run = recorder.status(7, now=S + 32 * 60, record=record())
+    assert run is not None and run.minutes == 2
+
+
+def test_hold_at_round_trips_and_old_data_loads_as_none():
+    run = make_run("k", S, [1.0] * 153)
+    run.hold_at = 140
+    restored = profile.MeasuredRun.from_dict(run.to_dict())
+    assert restored.hold_at == 140
+    old = run.to_dict()
+    del old["hold_at"]
+    assert profile.MeasuredRun.from_dict(old).hold_at is None
+
+
+def test_profile_takes_hold_at_from_the_newest_run_that_has_one():
+    matrix = profile.ProfileMatrix()
+    matrix.add(make_run("k", S, [1.0] * 10))
+    held = make_run("k", S + 10, [1.0] * 8)
+    held.hold_at = 3
+    matrix.add(held)
+    assert matrix.profile("k")["hold_at"] == 3
+    # a newer run without a hold does not clear it
+    matrix.add(make_run("k", S + 20, [1.0] * 9))
+    assert matrix.profile("k")["hold_at"] == 3
+    assert profile.ProfileMatrix().profile("k") is None
 
 
 # ---------- restart mid-wash ----------
@@ -423,6 +600,60 @@ def test_storage_round_trip():
 def test_corrupt_storage_loads_as_empty(stored):
     data = profile.ProfileData.from_dict(stored)
     assert data.matrix.profiles() == {}
+
+
+# ---------- version 1 -> 2 migration: fragments stored by the hold bug ----------
+
+
+def _stored_run(key, minutes, started):
+    run = make_run(key, started, [1.0] * minutes)
+    return run.to_dict()
+
+
+def _v1_data():
+    cottons = "Cottons|20|eco=0|1600|soil=2|none"
+    quick = "QuickPowerWash|20|eco=0|1600|soil=-|none"
+    return {
+        "matrix": {
+            cottons: [_stored_run(cottons, 13, S), _stored_run(cottons, 60, S + 1)],
+            quick: [_stored_run(quick, 21, S + 2)],
+            "Long|60|eco=0|1400|soil=-|none": [_stored_run("k", 29, S + 3),
+                                               _stored_run("k", 30, S + 4)],
+        },
+        "recorders": {},
+        "last_attempt": {},
+    }
+
+
+def test_v1_migration_drops_only_certain_fragments():
+    out = profile.migrate_storage(1, _v1_data())
+    matrix = out["matrix"]
+    cottons = "Cottons|20|eco=0|1600|soil=2|none"
+    # the 13-minute fragment is gone, the 60-minute run stays
+    assert [r["started"] for r in matrix[cottons]] == [S + 1]
+    # QuickPowerWash really is that short: kept
+    assert len(matrix["QuickPowerWash|20|eco=0|1600|soil=-|none"]) == 1
+    # shorter than 30 minutes drops, 30 minutes is not shorter: kept
+    assert [r["started"] for r in matrix["Long|60|eco=0|1400|soil=-|none"]] == [S + 4]
+
+
+def test_v1_migration_leaves_recorders_and_attempts_alone():
+    data = _v1_data()
+    data["recorders"] = {"fab": "x"}
+    data["last_attempt"] = {"fab": "y"}
+    out = profile.migrate_storage(1, data)
+    assert out["recorders"] == {"fab": "x"}
+    assert out["last_attempt"] == {"fab": "y"}
+
+
+def test_v2_storage_is_never_filtered():
+    data = _v1_data()
+    assert profile.migrate_storage(2, data) == data
+    assert profile.migrate_storage(1, None) is None
+    assert profile.migrate_storage(1, "garbage") == "garbage"
+    assert profile.migrate_storage(1, {"matrix": {"k": "bad"}}) == {
+        "matrix": {"k": "bad"}
+    }
 
 
 # ---------- a real recording of the owner's plug ----------

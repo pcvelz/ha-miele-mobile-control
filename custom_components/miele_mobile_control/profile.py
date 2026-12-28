@@ -1,12 +1,14 @@
 """Measured power profiles of every wash (pure Python, no Home Assistant).
 
 A power-measuring plug chosen in the integration's options feeds this
-module. While the washer really runs (/State Status 5, paused 6 keeps the
-clock running; NOT while it waits for a delayed start, Status 4) the plug's
-samples are integrated into one value per minute: the time-weighted mean
-power of that minute, stored as Wh. A finished wash goes into the matrix
-under the key of every setting that changes the power use; the profile of a
-key is the per-minute mean over its most recent runs.
+module. While the washer really runs (/State Status 5, paused 6 and rinse
+hold 11 keep the clock running; NOT while it waits for a delayed start,
+Status 4) the plug's samples are integrated into one value per minute: the
+time-weighted mean power of that minute, stored as Wh. A finished wash goes
+into the matrix under the key of every setting that changes the power use;
+the profile of a key is the per-minute mean over its most recent runs. The
+minutes a rinse hold stands still in the water are the user's choice, not
+part of the program, so a stored run leaves them out (hold_at marks where).
 
 The Home Assistant side (options flow, state tracking, Store, entities)
 lives in power.py and sensor.py and only feeds and reads this module.
@@ -30,14 +32,19 @@ MAX_RUNS = 5
 # Home Assistant down) is not added to the matrix: a profile averaged over
 # holes would understate the wash.
 MAX_MISSING_SHARE = 0.10
-# Version of the stored data (homeassistant.helpers.storage.Store).
-STORAGE_VERSION = 1
+# Version of the stored data (homeassistant.helpers.storage.Store). Version 2
+# drops the hold fragments version 1 stored as separate runs.
+STORAGE_VERSION = 2
 
 # /State Status codes that count as "the wash runs": 5 running, 6 paused.
 RECORDING_STATUSES = (5, 6)
 # Codes that keep an open recording open (4 cannot follow 5 in practice).
 KEEP_STATUSES = (4, 5, 6)
+STATUS_RINSE_HOLD = 11
 STATUS_FINISHED = 7
+# A run shorter than this is only storable for programs that really are that
+# short; version 1 data holds rinse-hold fragments of any other program.
+FRAGMENT_MAX_MINUTES = 30
 
 # Options of the config entry: {"plugs": {fab: {"power_sensor": ...,
 # "energy_sensor": ...}}}.
@@ -209,6 +216,7 @@ class MeasuredRun:
     missing: int
     from_meter: bool  # kwh came from the energy sensor, not from wh
     finished: bool  # ended "finished" (Status 7), not interrupted
+    hold_at: int | None = None  # minute index of the rinse hold; None = no hold
 
     @property
     def storable(self) -> bool:
@@ -229,6 +237,7 @@ class MeasuredRun:
             "missing": self.missing,
             "from_meter": self.from_meter,
             "finished": self.finished,
+            "hold_at": self.hold_at,
         }
 
     @classmethod
@@ -240,6 +249,7 @@ class MeasuredRun:
             if not isinstance(wh, list):
                 return None
             key = data.get("key")
+            hold_at = data.get("hold_at")
             return cls(
                 key=None if key is None else str(key),
                 started=float(data["started"]),
@@ -249,6 +259,8 @@ class MeasuredRun:
                 missing=int(data["missing"]),
                 from_meter=bool(data.get("from_meter")),
                 finished=bool(data.get("finished", True)),
+                # Runs stored before the hold existed have no hold_at.
+                hold_at=None if hold_at is None else int(hold_at),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -265,6 +277,8 @@ class Recording:
     value: float | None = None  # power held since *at*; None = unavailable
     energy_start: float | None = None
     meter_ok: bool = True  # the energy meter never went backwards
+    holds: list[list[float]] = field(default_factory=list)  # closed [from, to]
+    hold_start: float | None = None  # the rinse hold began here; None = not held
 
     def advance(self, until: float) -> None:
         """Integrate the held value from *at* to *until*."""
@@ -279,6 +293,8 @@ class Recording:
             "at": self.at,
             "energy_start": self.energy_start,
             "meter_ok": self.meter_ok,
+            "holds": [list(h) for h in self.holds],
+            "hold_start": self.hold_start,
         }
 
     @classmethod
@@ -288,6 +304,7 @@ class Recording:
         try:
             energy_start = data.get("energy_start")
             key = data.get("key")
+            hold_start = data.get("hold_start")
             return cls(
                 start=float(data["start"]),
                 key=None if key is None else str(key),
@@ -298,6 +315,8 @@ class Recording:
                 value=None,
                 energy_start=None if energy_start is None else float(energy_start),
                 meter_ok=bool(data.get("meter_ok", True)),
+                holds=[[float(h[0]), float(h[1])] for h in data.get("holds") or []],
+                hold_start=None if hold_start is None else float(hold_start),
             )
         except (KeyError, TypeError, ValueError, IndexError):
             return None
@@ -323,8 +342,46 @@ def _integrate(
         t = boundary
 
 
+def _hold_intervals(recording: Recording, end: float) -> list[list[float]]:
+    """The closed hold intervals; an open hold runs to *end*."""
+    holds = [list(h) for h in recording.holds]
+    if recording.hold_start is not None:
+        holds.append([recording.hold_start, end])
+    return holds
+
+
+def _drop_hold_minutes(
+    wh: list[float | None], recording: Recording, end: float
+) -> tuple[list[float | None], int | None]:
+    """Leave out minutes that lie completely inside a hold interval.
+
+    Returns the shortened list and the index the first hold sat at in it
+    (None without a hold). The hold length is the user's choice, not part
+    of the program, so a stored run counts only the washing minutes.
+    """
+    holds = _hold_intervals(recording, end)
+    if not holds:
+        return wh, None
+    kept: list[float | None] = []
+    hold_at: int | None = None
+    for i, value in enumerate(wh):
+        minute_from = recording.start + i * 60
+        minute_to = min(minute_from + 60, end)
+        if any(h[0] <= minute_from and minute_to <= h[1] for h in holds):
+            if hold_at is None:
+                hold_at = len(kept)
+            continue
+        kept.append(value)
+    return kept, hold_at
+
+
 def _run_from(
-    recording: Recording, end: float, energy_end: float | None, finished: bool
+    recording: Recording,
+    end: float,
+    energy_end: float | None,
+    finished: bool,
+    *,
+    shorten: bool = True,
 ) -> MeasuredRun:
     minutes = max(0, math.ceil((end - recording.start) / 60))
     wh: list[float | None] = []
@@ -336,6 +393,10 @@ def _run_from(
         length = min(60.0, end - recording.start - i * 60)
         # The mean power of the covered part, over the whole minute.
         wh.append(round(ws / covered * length / 3600, 5))
+    hold_at = None
+    if shorten:
+        wh, hold_at = _drop_hold_minutes(wh, recording, end)
+        minutes = len(wh)
     integrated = sum(w for w in wh if w is not None) / 1000
     from_meter = (
         recording.meter_ok
@@ -353,6 +414,7 @@ def _run_from(
         missing=sum(1 for w in wh if w is None),
         from_meter=from_meter,
         finished=finished,
+        hold_at=hold_at,
     )
 
 
@@ -370,7 +432,9 @@ class PowerRecorder:
 
     def join(self, status: int) -> None:
         """The first Status after setup: skip a wash whose start was missed."""
-        if self.recording is None and status in RECORDING_STATUSES:
+        if self.recording is None and (
+            status in RECORDING_STATUSES or status == STATUS_RINSE_HOLD
+        ):
             self.blind = True
 
     def power(self, t: float, watts: float | None) -> None:
@@ -399,7 +463,9 @@ class PowerRecorder:
     ) -> MeasuredRun | None:
         """Feed a polled /State Status; returns the run when one ends."""
         if self.blind:
-            self.blind = status in RECORDING_STATUSES
+            self.blind = (
+                status in RECORDING_STATUSES or status == STATUS_RINSE_HOLD
+            )
             return None
         if self.recording is None:
             if status in RECORDING_STATUSES:
@@ -411,9 +477,16 @@ class PowerRecorder:
                     energy_start=self.energy_value,
                 )
             return None
+        recording = self.recording
+        if status == STATUS_RINSE_HOLD:
+            if recording.hold_start is None:
+                recording.hold_start = now
+            return None
+        if recording.hold_start is not None:
+            recording.holds.append([recording.hold_start, now])
+            recording.hold_start = None
         if status in KEEP_STATUSES:
             return None
-        recording = self.recording
         self.recording = None
         recording.advance(now)
         return _run_from(
@@ -421,14 +494,20 @@ class PowerRecorder:
         )
 
     def snapshot(self, now: float) -> MeasuredRun | None:
-        """The running wash so far (not finished), without changing it."""
+        """The running wash so far (not finished), without changing it.
+
+        Drawn against the clock: the hold minutes are still in, they only
+        leave the run when it is stored.
+        """
         rec = self.recording
         if rec is None:
             return None
         copy = Recording.from_dict(rec.to_dict())
         copy.value = rec.value
         copy.advance(now)
-        return _run_from(copy, now, self.energy_value, finished=False)
+        return _run_from(
+            copy, now, self.energy_value, finished=False, shorten=False
+        )
 
     def to_dict(self, *, now: float) -> dict[str, Any]:
         """Persistable state; integrates the open recording up to *now*."""
@@ -479,12 +558,16 @@ class ProfileMatrix:
         for i in range(minutes):
             values = [r.wh[i] for r in runs if i < len(r.wh) and r.wh[i] is not None]
             wh.append(round(sum(values) / len(values), 5) if values else None)
+        hold_at = next(
+            (r.hold_at for r in reversed(runs) if r.hold_at is not None), None
+        )
         return {
             "wh": wh,
             "minutes": minutes,
             "kwh": round(sum(r.kwh for r in runs) / len(runs), 4),
             "runs": len(runs),
             "last_run": _iso(max(r.started for r in runs)),
+            "hold_at": hold_at,
         }
 
     def profiles(self) -> dict[str, dict[str, Any]]:
@@ -507,6 +590,42 @@ class ProfileMatrix:
             if parsed:
                 matrix.runs[str(key)] = sorted(parsed, key=lambda r: r.started)[-MAX_RUNS:]
         return matrix
+
+
+# ---------- storage migration ----------
+
+
+def _v1_fragment(key: Any, run: Any) -> bool:
+    """A version 1 run is certainly a hold fragment when nothing but
+    QuickPowerWash (a genuinely short program) is that brief."""
+    if not isinstance(run, dict):
+        return False
+    try:
+        minutes = int(run["minutes"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return minutes < FRAGMENT_MAX_MINUTES and not str(key).startswith(
+        "QuickPowerWash"
+    )
+
+
+def migrate_storage(old_major_version: int, data: Any) -> Any:
+    """Version 1 -> 2: drop the runs the unknown hold code tore off a wash.
+
+    Version 1 stored the tail after a rinse hold as a run of its own; it
+    carries no mark, so only a run shorter than FRAGMENT_MAX_MINUTES under
+    a key QuickPowerWash cannot have is certainly a fragment. Everything
+    else — and all version 2 data — passes through untouched.
+    """
+    if old_major_version >= 2 or not isinstance(data, dict):
+        return data
+    matrix = data.get("matrix")
+    if not isinstance(matrix, dict):
+        return data
+    for key, runs in matrix.items():
+        if isinstance(runs, list):
+            matrix[key] = [r for r in runs if not _v1_fragment(key, r)]
+    return data
 
 
 class ProfileData:

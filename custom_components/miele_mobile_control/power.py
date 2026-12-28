@@ -25,6 +25,7 @@ from .profile import (
     Plug,
     ProfileData,
     context_key,
+    migrate_storage,
     parse_energy,
     parse_power,
     profile_key,
@@ -38,6 +39,15 @@ _LOGGER = logging.getLogger(__name__)
 
 # An open recording is saved at most this often (seconds).
 SAVE_INTERVAL = 60.0
+
+
+class _ProfileStore(Store[dict[str, Any]]):
+    """Storage that migrates version 1 data on load (fragments dropped)."""
+
+    async def _async_migrate_func(
+        self, old_major_version: int, old_minor_version: int, old_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return migrate_storage(old_major_version, old_data)
 
 
 class PowerProfiles:
@@ -55,7 +65,7 @@ class PowerProfiles:
         self.coordinator = coordinator
         self.plugs = plugs
         self.data = ProfileData()
-        self._store: Store[dict[str, Any]] = Store(
+        self._store: Store[dict[str, Any]] = _ProfileStore(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.profiles"
         )
         self._last_save = 0.0

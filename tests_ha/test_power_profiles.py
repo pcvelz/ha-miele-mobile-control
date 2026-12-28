@@ -145,6 +145,74 @@ async def test_with_plug_a_wash_is_measured_stored_and_persisted(
     assert hass.states.get("sensor.wsi863_power_profiles").state == "0"
 
 
+# ---------- version 1 -> 2 migration ----------
+
+
+COTTONS_KEY = "Cottons|20|eco=0|1600|soil=2|none"
+QUICK_KEY = "QuickPowerWash|20|eco=0|1600|soil=-|none"
+
+
+def _stored_run(key, minutes, started):
+    return {
+        "key": key,
+        "started": started,
+        "minutes": minutes,
+        "wh": [1.0] * minutes,
+        "kwh": round(minutes / 1000, 6),
+        "missing": 0,
+        "from_meter": False,
+        "finished": True,
+    }
+
+
+async def test_v1_fragments_are_dropped_on_load(hass: HomeAssistant, hass_storage):
+    """Version 1 stored hold fragments: gone unless certainly not a fragment."""
+    _set_plug(hass, "3", "2.500")
+    entry = _entry(_plug_options())
+    store_key = f"{DOMAIN}.{entry.entry_id}.profiles"
+    hass_storage[store_key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": store_key,
+        "data": {
+            "matrix": {
+                COTTONS_KEY: [
+                    _stored_run(COTTONS_KEY, 13, 1000.0),
+                    _stored_run(COTTONS_KEY, 60, 2000.0),
+                ],
+                QUICK_KEY: [_stored_run(QUICK_KEY, 21, 3000.0)],
+            },
+            "recorders": {},
+            "last_attempt": {},
+        },
+    }
+    await _setup(hass, entry)
+    runs = entry.runtime_data.profiles.data.matrix.runs
+    assert set(runs) == {COTTONS_KEY, QUICK_KEY}
+    assert [r.started for r in runs[COTTONS_KEY]] == [2000.0]
+    assert [r.started for r in runs[QUICK_KEY]] == [3000.0]
+    assert store_key in hass_storage
+    stored = hass_storage[store_key]
+    assert stored["version"] == 2
+
+
+async def test_v2_storage_loads_unchanged(hass: HomeAssistant, hass_storage):
+    _set_plug(hass, "3", "2.500")
+    entry = _entry(_plug_options())
+    store_key = f"{DOMAIN}.{entry.entry_id}.profiles"
+    run = _stored_run(COTTONS_KEY, 13, 1000.0)
+    hass_storage[store_key] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": store_key,
+        "data": {"matrix": {COTTONS_KEY: [run]}, "recorders": {}, "last_attempt": {}},
+    }
+    await _setup(hass, entry)
+    runs = entry.runtime_data.profiles.data.matrix.runs
+    assert set(runs) == {COTTONS_KEY}
+    assert [r.started for r in runs[COTTONS_KEY]] == [1000.0]
+
+
 # ---------- the options flow ----------
 
 

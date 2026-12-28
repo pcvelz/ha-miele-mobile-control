@@ -799,9 +799,11 @@ WASH_FINISHED = "finished"
 WASH_INTERRUPTED = "interrupted"
 
 # /State Status codes in which a started wash keeps running (4 and 5 are
-# verified on the WSI863; 6 "paused" is unverified and treated as still
-# running). Every other code closes the record.
-WASH_KEEP_RUNNING = (4, 5, 6)
+# verified on the WSI863; 6 "paused" follows Miele's public API docs; 11
+# "rinse hold" follows Home Assistant core's Miele integration — both are
+# unverified and treated as still running). Every other code closes the
+# record.
+WASH_KEEP_RUNNING = (4, 5, 6, 11)
 
 
 @dataclass
