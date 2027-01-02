@@ -203,6 +203,17 @@ def test_too_many_missing_minutes_not_storable():
     assert profile.MAX_MISSING_SHARE == pytest.approx(0.10)
 
 
+def test_maintenance_never_ends_up_in_the_profile_of_a_wash():
+    """Opened under the program selected before it, then seen to be maintenance."""
+    recorder = profile.PowerRecorder()
+    recorder.power(S, 40.0)
+    recorder.status(5, now=S, record=record())
+    maintenance = record(program_id=None, program_name=washer.MAINTENANCE_NAME, temperature=None)
+    recorder.status(5, now=S + 60, record=maintenance)
+    run = recorder.status(7, now=S + 780, record=maintenance)
+    assert run.key is None and not run.storable
+
+
 def test_record_without_details_not_storable():
     bare = record(temperature=None, spin_rpm=None, extras={}, extras_offered=())
     _, run = run_wash([(S, 60.0)], end=S + 600, rec=bare)

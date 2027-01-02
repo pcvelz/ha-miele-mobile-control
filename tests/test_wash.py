@@ -365,6 +365,28 @@ def test_context_is_consumed_by_the_freeze(fixtures):
     assert record.temperature is None
 
 
+# /State of a real WSI863 rinsing TwinDos after an empty container.
+MAINTENANCE = {"Status": 5, "ProgramType": 4, "ProgramID": 0, "ProgramPhase": 256}
+
+
+def test_maintenance_is_not_the_program_selected_before_it(fixtures):
+    """Cottons 40 was selected, then the washer rinsed TwinDos for 13 minutes."""
+    tracker = washer.WashTracker()
+    tracker.note_context(cottons_ctx(fixtures))
+    record = tracker.update(5, now=NOW, state=MAINTENANCE)
+    assert (record.program_name, record.program_id) == ("Maintenance", None)
+    assert record.temperature is None and record.extras == {}
+    assert tracker.update(5, now=NOW + 300, state=MAINTENANCE) is record
+    closed = tracker.update(7, now=NOW + 780, state={"Status": 7, "ProgramType": 4})
+    assert (closed.state, closed.duration) == (washer.WASH_FINISHED, 13)
+
+
+def test_an_open_record_of_the_wrong_program_is_corrected():
+    tracker = washer.WashTracker(record=_record(started=NOW))
+    record = tracker.update(5, now=NOW + 120, state=MAINTENANCE)
+    assert (record.program_name, record.started) == ("Maintenance", NOW)
+
+
 def test_restored_running_record_closes_with_real_times(fixtures):
     """Restart mid-run: the restored record keeps the original start."""
     tracker = washer.WashTracker(record=_record(started=NOW - 1800))

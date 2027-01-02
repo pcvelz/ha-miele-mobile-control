@@ -850,6 +850,16 @@ WASH_INTERRUPTED = "interrupted"
 # record.
 WASH_KEEP_RUNNING = (4, 5, 6, 11)
 
+# /State ProgramType of a program the washer runs for itself, e.g. rinsing
+# TwinDos after an empty container (read on a WSI863, ProgramID 0).
+PROGRAM_TYPE_MAINTENANCE = 4
+MAINTENANCE_NAME = "Maintenance"
+
+
+def is_maintenance(state: dict[str, Any] | None) -> bool:
+    """Whether the washer runs a maintenance program, not a wash."""
+    return (state or {}).get("ProgramType") == PROGRAM_TYPE_MAINTENANCE
+
 
 @dataclass
 class WashRecord:
@@ -1002,6 +1012,16 @@ class WashTracker:
             # Off or on without a program: the selected program is gone, a
             # kept context belongs to the past.
             self.context = None
+        if status == 5 and is_maintenance(state):
+            # Not the program that was selected before it. An open record with
+            # that program's settings is corrected; a measured run without
+            # them has no key, so it is never stored as a wash.
+            self.context = None
+            if not running or self.record.program_name != MAINTENANCE_NAME:
+                started = self.record.started if running else now
+                self.record = self._freeze(now=started, state=None)
+                self.record.program_name = MAINTENANCE_NAME
+            return self.record
         if status in (4, 5) and not running:
             # Waiting to start or running with no open record: the wash
             # begins. Freeze the kept context (or the /State fallback).

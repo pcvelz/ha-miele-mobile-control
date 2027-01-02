@@ -24,7 +24,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from .washer import PROGRAM_NAMES, ProgramContext, WashRecord, program_name
+from .washer import (
+    MAINTENANCE_NAME,
+    PROGRAM_NAMES,
+    ProgramContext,
+    WashRecord,
+    program_name,
+)
 
 # Runs kept per key; the profile is the mean over these.
 MAX_RUNS = 5
@@ -478,6 +484,9 @@ class PowerRecorder:
                 )
             return None
         recording = self.recording
+        if record is not None and record.program_name == MAINTENANCE_NAME:
+            # Measured, but never stored under the program selected before it.
+            recording.key = None
         if status == STATUS_RINSE_HOLD:
             if recording.hold_start is None:
                 recording.hold_start = now

@@ -12,6 +12,9 @@ Say which extras you insist on, get an answer when the washer refuses, and a pla
   container, and the message says what to do: refill, or wash with `twindos: off`.
 - **`twindos: off` works with an empty TwinDos.** It used to be refused because the setting
   was locked, although nothing was dosed anyway.
+- **A maintenance program is not a wash.** When the washer rinses TwinDos for itself, the wash
+  record says "Maintenance" instead of the program that was selected before it, and the
+  measured minutes are never stored in that program's power profile.
 - **Diagnostics.** Settings → Devices & services → Miele Mobile Control → Download
   diagnostics gives the washer's state and raw objects, without your account or the serial
   number. Home Assistant adds a list of your installed integrations to that file.
