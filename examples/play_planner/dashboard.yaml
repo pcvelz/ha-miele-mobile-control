@@ -1,0 +1,58 @@
+# Dashboard section for the play planner (package.yaml in this folder).
+# Stock cards only. Paste it as one section of a sections view, and replace
+# "wsi863" with your machine's model.
+
+type: grid
+cards:
+  - type: heading
+    heading: Plan a wash
+    icon: mdi:washing-machine
+  - type: tile
+    entity: input_select.washer_plan_program
+    name: Program
+    features:
+      - type: select-options
+    grid_options:
+      columns: 12
+  - type: entities
+    entities:
+      - entity: input_datetime.washer_plan_start
+        name: Start at
+  # Says "scheduled" only when the washer itself is waiting
+  - type: markdown
+    content: |
+      {% set program = states('input_select.washer_plan_program') %}
+      {% set at = states('input_datetime.washer_plan_start')[:5] %}
+      {% set washer = states('sensor.wsi863_status') %}
+      {% if washer == 'waiting_to_start' %}
+      **✓ Scheduled.** The washer starts by itself. To cancel, use the machine.
+      {% elif washer in ('running', 'paused', 'rinse_hold') %}
+      **Washing**
+      {% elif is_state('input_boolean.washer_plan_play', 'on') %}
+      {% if is_state('binary_sensor.wsi863_mobile_start', 'on') %}
+      Sending {{ program }} to the washer …
+      {% else %}
+      {{ program }} is ready for {{ at }}. **Arm Mobile Start** at the machine to send it.
+      {% endif %}
+      {% else %}
+      Not on the washer yet. Press **Play** for {{ program }} at {{ at }}.
+      {% endif %}
+  - type: button
+    name: Play
+    icon: mdi:play
+    tap_action:
+      action: perform-action
+      perform_action: script.washer_plan_play
+    grid_options:
+      columns: 6
+  # Takes back a Play that is still waiting for Mobile Start
+  - type: button
+    name: Cancel
+    icon: mdi:close
+    tap_action:
+      action: perform-action
+      perform_action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.washer_plan_play
+    grid_options:
+      columns: 6

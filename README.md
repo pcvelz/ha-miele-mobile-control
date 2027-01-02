@@ -85,6 +85,17 @@ Your Miele e-mail and password are stored in Home Assistant, as with any account
 
 Replace `wsi863` with your machine's model. The screenshot shows the view without the Start tile.
 
+### Pick, Play, Done
+
+[examples/play_planner](examples/play_planner) is a small planner to start from: a [package](examples/play_planner/package.yaml) and a [dashboard section](examples/play_planner/dashboard.yaml), stock cards only. Pick a program and a start time and press **Play**: the whole plan goes to the washer in one call, and the washer holds it on its own timer.
+
+- Nothing goes to the washer without a Play. A plan you change afterwards needs a new one.
+- Play works before or after you arm Mobile Start.
+- The card says "Scheduled" only when the washer itself is waiting; a refused plan gives a notification.
+- Evening and night starts ask for a quiet wash, on top of the extras you picked.
+
+Swap the start time for your own logic, such as the cheapest hours of a dynamic tariff.
+
 ## Let Home Assistant Run the Wash
 
 One action sets everything. This loads a preset and leaves the machine waiting:
@@ -157,6 +168,7 @@ actions:
 
 - **Program first, options after.** Choosing a program resets temperature, spin and extras to that program's defaults. The washer does this and the Miele app behaves the same. The action takes care of the order for you.
 - **Extras:** use `extra_quiet`, `soak`, `gentle` (Extra gentle), `quick`, `single` (SingleWash), `water_plus`, `pre_wash`, `rinse_hold`, `steam_smoothing` (Pre-ironing), `allergo_wash`, `intensive`. The listed extras are switched on and the others the program lets you change are switched off, so a preset gives the same result every time.
+- **Optional extras:** `optional_extras` takes the same names. They are switched on when the program offers them and lets them be changed, and skipped when it does not, where an extra under `extras` would be refused. With either list given, every extra in neither goes off.
 - **A value the program does not offer is refused**, with a message that names the value and lists what is offered. If the washer is already on that program, nothing is written. If the call also switches to a different program, the options can only be checked once the washer shows that program: the program is then changed, the options are not applied, and the error says so.
 - **Laundry liquid:** `twindos` takes `off`, `whites` or `colours`; `detergent: false` is the same as `twindos: off`, and `detergent: true` brings back the last Whites or Colours choice the integration saw on this washer (refused when it has seen none). Giving both with values that contradict each other, such as `detergent: true` with `twindos: off`, is refused. Either one is refused unless the washer lets both TwinDos containers be changed for the program. Like every option, the result is read back from the machine.
 - **Changes in quick succession** are applied one after another, so none is lost.

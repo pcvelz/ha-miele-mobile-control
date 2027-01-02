@@ -1,0 +1,134 @@
+# Play planner: pick a program and a start time, press Play, and the washer
+# holds the wash on its own timer.
+#
+# A small, complete example of the split this integration is made for:
+#   - Home Assistant decides WHAT to wash and WHEN (this package);
+#   - one set_program call does the rest, and fails loudly when the washer does
+#     not take it.
+#
+# The one rule: nothing goes to the washer without a Play. Picking a program or
+# a time only changes the proposal, and a proposal that changes after Play needs
+# a new Play. Play works before or after arming Mobile Start.
+#
+# Install: save as <config>/packages/play_planner.yaml, with
+#   homeassistant:
+#     packages: !include_dir_named packages
+# in configuration.yaml. Replace "wsi863" with your machine's model and restart.
+# The matching dashboard is dashboard.yaml in this folder.
+
+input_select:
+  washer_plan_program:
+    name: Washer program
+    icon: mdi:washing-machine
+    # Keep in step with "presets" in the automation below
+    options:
+      - Cottons 40 + Soak
+      - Cottons 20
+      - Minimum iron 30
+
+input_datetime:
+  washer_plan_start:
+    name: Washer start time
+    has_date: false
+    has_time: true
+
+input_boolean:
+  # On = Play was pressed and the plan still has to go to the washer
+  washer_plan_play:
+    name: Washer play
+    icon: mdi:play
+
+script:
+  # The Play button. Off and on again, so a second press retries
+  washer_plan_play:
+    alias: Washer play
+    sequence:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.washer_plan_play
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.washer_plan_play
+
+automation:
+  # A changed proposal needs its own Play
+  - id: washer_plan_changed
+    alias: Washer plan changed
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_select.washer_plan_program
+          - input_datetime.washer_plan_start
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.washer_plan_play
+
+  # Play on an armed washer, or arming after Play: the whole plan in one call
+  - id: washer_plan_send
+    alias: Washer plan send
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.washer_plan_play
+        to: "on"
+      - trigger: state
+        entity_id: binary_sensor.wsi863_mobile_start
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.washer_plan_play
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.wsi863_mobile_start
+        state: "on"
+    actions:
+      - variables:
+          presets:
+            Cottons 40 + Soak: { program: Cottons, temperature: 40, extras: [soak] }
+            Cottons 20: { program: Cottons, temperature: 20, extras: [] }
+            Minimum iron 30: { program: Minimum iron, temperature: 30, extras: [] }
+          preset: "{{ presets[states('input_select.washer_plan_program')] }}"
+          # The next time the clock shows the chosen start
+          start: >-
+            {% set at = today_at(states('input_datetime.washer_plan_start')) %}
+            {{ (at if at > now() else at + timedelta(days=1)).isoformat() }}
+          # A wash that starts in the evening or at night runs quietly
+          night: "{{ as_datetime(start).hour >= 21 or as_datetime(start).hour < 6 }}"
+      - action: miele_mobile_control.set_program
+        target:
+          entity_id: select.wsi863_program
+        data:
+          program: "{{ preset.program }}"
+          temperature: "{{ preset.temperature }}"
+          # What you chose: refused with an error when the washer cannot do it
+          extras: "{{ preset.extras }}"
+          # Nice to have: skipped for a program that does not offer them
+          optional_extras: "{{ ['extra_quiet', 'gentle'] if night else [] }}"
+          start_at: "{{ start }}"
+        # A refusal is reported below
+        continue_on_error: true
+      # One Play is one attempt
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.washer_plan_play
+      # The entities are fresh when the action returns
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: sensor.wsi863_status
+                state: [waiting_to_start, running]
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: washer_plan
+              title: Washer
+              message: >-
+                {{ states('input_select.washer_plan_program') }} was not
+                scheduled: the washer did not take it. The log has the reason.
+                Press Play to try again.
+        else:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: washer_plan

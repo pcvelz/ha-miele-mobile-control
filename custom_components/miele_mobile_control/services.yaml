@@ -52,6 +52,28 @@ set_program:
             - intensive
             - starch_hold
             - hygiene_plus
+    optional_extras:
+      selector:
+        select:
+          multiple: true
+          options:
+            - quick
+            - single
+            - water_plus
+            - rinsing_plus
+            - pre_wash
+            - soak
+            - rinse_hold
+            - extra_quiet
+            - steam_smoothing
+            - pre_rinse
+            - microfibre
+            - gentle
+            - allergo_wash
+            - eco
+            - intensive
+            - starch_hold
+            - hygiene_plus
     detergent:
       selector:
         boolean:

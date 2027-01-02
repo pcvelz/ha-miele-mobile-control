@@ -34,6 +34,7 @@ from .const import (
     ATTR_DETERGENT,
     ATTR_ECO,
     ATTR_EXTRAS,
+    ATTR_OPTIONAL_EXTRAS,
     ATTR_PROGRAM,
     ATTR_SOILING,
     ATTR_SPIN_SPEED,
@@ -82,6 +83,10 @@ SET_PROGRAM_SCHEMA = probatio.Schema(
             probatio.Coerce(int), probatio.Range(min=1, max=3)
         ),
         probatio.Optional(ATTR_EXTRAS): probatio.All(
+            probatio.EnsureList(), [cv.string]
+        ),
+        # Switched on when the program offers them, skipped when it does not.
+        probatio.Optional(ATTR_OPTIONAL_EXTRAS): probatio.All(
             probatio.EnsureList(), [cv.string]
         ),
         probatio.Optional(ATTR_DETERGENT): bool,
@@ -283,6 +288,7 @@ async def _async_run_set_program(
             spin_rpm=data.get(ATTR_SPIN_SPEED),
             soiling=data.get(ATTR_SOILING),
             extras=data.get(ATTR_EXTRAS),
+            optional_extras=data.get(ATTR_OPTIONAL_EXTRAS),
             detergent=data.get(ATTR_DETERGENT),
             twindos=data.get(ATTR_TWINDOS),
         )
@@ -297,8 +303,12 @@ async def _async_run_set_program(
         # The options can only be validated now, against the new program.
         # A failure here means the program WAS changed.
         try:
-            if data.get(ATTR_EXTRAS) is not None:
-                changes["extras"] = const.extras_change(data[ATTR_EXTRAS], context)
+            extras = data.get(ATTR_EXTRAS)
+            optional_extras = data.get(ATTR_OPTIONAL_EXTRAS)
+            if extras is not None or optional_extras is not None:
+                changes["extras"] = const.extras_change(
+                    extras or [], context, optional_extras
+                )
             validate_parameters(context, **changes)
         except ValueError as err:
             raise HomeAssistantError(

@@ -29,6 +29,7 @@ ATTR_ECO: Final = "eco"
 ATTR_SPIN_SPEED: Final = "spin_speed"
 ATTR_SOILING: Final = "soiling"
 ATTR_EXTRAS: Final = "extras"
+ATTR_OPTIONAL_EXTRAS: Final = "optional_extras"
 ATTR_DETERGENT: Final = "detergent"
 ATTR_TWINDOS: Final = "twindos"
 ATTR_START: Final = "start"
@@ -210,6 +211,7 @@ def build_changes(
     spin_rpm: int | None = None,
     soiling: int | None = None,
     extras: list[str] | None = None,
+    optional_extras: list[str] | None = None,
     detergent: bool | None = None,
     twindos: str | None = None,
 ) -> dict[str, Any]:
@@ -232,10 +234,13 @@ def build_changes(
         changes["spin_rpm"] = spin_rpm
     if soiling is not None:
         changes["soiling"] = soiling
-    if extras is not None:
-        unknown = [name for name in extras if name not in washer.EXTRAS]
-        if unknown:
-            raise ValueError(f"unknown extras: {', '.join(unknown)}")
+    unknown = [
+        name
+        for name in [*(extras or []), *(optional_extras or [])]
+        if name not in washer.EXTRAS
+    ]
+    if unknown:
+        raise ValueError(f"unknown extras: {', '.join(unknown)}")
     if twindos is not None:
         if twindos not in washer.TWINDOS_PATTERNS:
             raise ValueError(
@@ -254,9 +259,14 @@ def build_changes(
     return changes
 
 
-def extras_change(requested: list[str], context: Any) -> dict[str, bool]:
+def extras_change(
+    requested: list[str], context: Any, optional: list[str] | None = None
+) -> dict[str, bool]:
     """The extras write for the action: every listed extra goes on, every
     other extra the program offers goes off (koti's chosen()).
+
+    An *optional* extra goes on when the program offers it and lets it be
+    changed; otherwise it is left out instead of refused.
 
     An extra is only written OFF when the program offers it AND it is
     writable; writing a locked or unoffered extra off is refused by the
@@ -265,13 +275,14 @@ def extras_change(requested: list[str], context: Any) -> dict[str, bool]:
     locked, before anything is sent.
     """
     requested_set = set(requested)
+    optional_set = set(optional or [])
     changes: dict[str, bool] = {}
     for name in washer.WRITTEN_EXTRAS:
         option = (context.extras or {}).get(name)
         if name in requested_set:
             changes[name] = True
         elif option is not None and option.offered and option.writable:
-            changes[name] = False
+            changes[name] = name in optional_set
     return changes
 
 
@@ -285,6 +296,7 @@ def plan_set_program(
     spin_rpm: int | None = None,
     soiling: int | None = None,
     extras: list[str] | None = None,
+    optional_extras: list[str] | None = None,
     detergent: bool | None = None,
     twindos: str | None = None,
 ) -> tuple[int, dict[str, Any], bool]:
@@ -308,13 +320,14 @@ def plan_set_program(
         spin_rpm=spin_rpm,
         soiling=soiling,
         extras=extras,
+        optional_extras=optional_extras,
         detergent=detergent,
         twindos=twindos,
     )
     if context is not None and context.prog_id == pid:
         # Same program: everything is validated now, before any write.
-        if extras is not None:
-            changes["extras"] = extras_change(extras, context)
+        if extras is not None or optional_extras is not None:
+            changes["extras"] = extras_change(extras or [], context, optional_extras)
         washer.validate_parameters(context, **changes)
         return pid, changes, False
     return pid, changes, True

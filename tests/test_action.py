@@ -235,6 +235,55 @@ def test_extras_change_never_writes_off_locked_or_unoffered():
     assert const.extras_change([], context) == {"soak": False}
 
 
+# ---------- optional extras: on when offered, skipped when not ----------
+
+
+def test_optional_extras_on_when_offered_skipped_when_not():
+    context = make_context(
+        extras={
+            "soak": extra(),
+            "extra_quiet": extra(),
+            "quick": extra(on=True),
+            "gentle": extra(mask=2),  # offered, locked
+            "rinse_hold": extra(mask=0),  # not offered
+        }
+    )
+    pid, changes, select_first = const.plan_set_program(
+        program_value="Cottons",
+        program_ids=[1],
+        context=context,
+        extras=["soak"],
+        optional_extras=["extra_quiet", "gentle", "rinse_hold", "allergo_wash"],
+    )
+    assert (pid, select_first) == (1, False)
+    assert changes["extras"] == {"soak": True, "extra_quiet": True, "quick": False}
+
+
+def test_optional_extras_alone_switch_the_others_off():
+    context = make_context(extras={"soak": extra(on=True), "extra_quiet": extra()})
+    _, changes, _ = const.plan_set_program(
+        program_value=1, program_ids=[1], context=context, optional_extras=["extra_quiet"]
+    )
+    assert changes["extras"] == {"soak": False, "extra_quiet": True}
+
+
+def test_an_extra_in_both_lists_is_still_required():
+    context = make_context(extras={"soak": extra(mask=0)})
+    with pytest.raises(washer.NotOfferedError, match="soak"):
+        const.plan_set_program(
+            program_value=1,
+            program_ids=[1],
+            context=context,
+            extras=["soak"],
+            optional_extras=["soak"],
+        )
+
+
+def test_unknown_optional_extra_name_refused():
+    with pytest.raises(ValueError, match="unknown extras: teleport"):
+        const.build_changes(optional_extras=["teleport"])
+
+
 # ---------- verify_written: catches extras and eco that did not stick ----------
 
 

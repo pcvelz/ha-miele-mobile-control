@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+Say which extras you insist on, and a planner to copy.
+
+- **`set_program` takes `optional_extras`**: switched on when the selected program offers
+  them and lets them be changed, skipped when it does not. `extras` keeps its meaning: an
+  extra listed there that the program does not offer is refused. Use `extras` for what you
+  chose and `optional_extras` for what is nice to have, such as a quiet wash at night. With
+  either one given, every extra in neither list goes off.
+- **Example: a play planner** (`examples/play_planner/`), a package and a dashboard section
+  with stock cards. Pick a program and a start time, press Play, and the washer holds the
+  wash on its own timer. Nothing is sent without a Play, and a refused plan is reported.
+
 ## 0.2.1
 
 A rinse hold no longer splits a wash into fragments.

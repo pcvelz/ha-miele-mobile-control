@@ -261,6 +261,10 @@
           "name": "Extras",
           "description": "Extras to switch on; every other extra that can be set from the app is switched off."
         },
+        "optional_extras": {
+          "name": "Optional extras",
+          "description": "Extras to switch on when the program offers them. Unlike Extras, one the program does not offer is skipped instead of refused. Every other extra is switched off."
+        },
         "detergent": {
           "name": "Detergent",
           "description": "Switch TwinDos laundry liquid on or off. Off washes without liquid; on restores the last TwinDos choice (Whites or Colours) seen for this washer. Refused unless both TwinDos containers can be changed."
