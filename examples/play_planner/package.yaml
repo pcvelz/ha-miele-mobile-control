@@ -106,19 +106,13 @@ automation:
           # Nice to have: skipped for a program that does not offer them
           optional_extras: "{{ ['extra_quiet', 'gentle'] if night else [] }}"
           start_at: "{{ start }}"
-        # A refusal is reported below
-        continue_on_error: true
+        # A refusal, an empty TwinDos for example, comes back here
+        response_variable: washer
       # One Play is one attempt
       - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.washer_plan_play
-      # The entities are fresh when the action returns
-      - if:
-          - condition: not
-            conditions:
-              - condition: state
-                entity_id: sensor.wsi863_status
-                state: [waiting_to_start, running]
+      - if: "{{ not washer.accepted }}"
         then:
           - action: persistent_notification.create
             data:
@@ -126,8 +120,7 @@ automation:
               title: Washer
               message: >-
                 {{ states('input_select.washer_plan_program') }} was not
-                scheduled: the washer did not take it. The log has the reason.
-                Press Play to try again.
+                scheduled: {{ washer.message }}. Press Play to try again.
         else:
           - action: persistent_notification.dismiss
             data:

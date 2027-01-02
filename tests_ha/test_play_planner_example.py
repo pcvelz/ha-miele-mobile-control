@@ -11,8 +11,12 @@ from typing import Any
 
 import pytest
 import yaml
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.helpers.template import Template
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -25,7 +29,7 @@ STATUS = "sensor.wsi863_status"
 
 
 class StubWasher:
-    """Takes a plan and waits on its timer; with *refuse* it raises instead."""
+    """Takes a plan and waits on its timer; with *refuse* its TwinDos is empty."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
@@ -34,14 +38,17 @@ class StubWasher:
         hass.states.async_set(STATUS, "on")
         hass.states.async_set(ARMED, "off")
         hass.services.async_register(
-            "miele_mobile_control", "set_program", self._set_program
+            "miele_mobile_control", "set_program", self._set_program,
+            supports_response=SupportsResponse.OPTIONAL,
         )
 
-    async def _set_program(self, call: ServiceCall) -> None:
+    async def _set_program(self, call: ServiceCall) -> ServiceResponse:
         self.calls.append(dict(call.data))
+        assert call.return_response
         if self.refuse:
-            raise HomeAssistantError("option 'soak' is not offered for this program")
+            return {"accepted": False, "reason": "twindos_empty", "message": "Refill TwinDos"}
         self.hass.states.async_set(STATUS, "waiting_to_start")
+        return {"accepted": True, "reason": None, "message": None}
 
 
 @pytest.fixture
@@ -137,7 +144,7 @@ async def test_a_refusal_is_reported_and_play_retries(hass, washer) -> None:
     await _arm(hass)
     washer.refuse = True
     await _play(hass)
-    assert "washer_plan" in notifications(hass)
+    assert "Refill TwinDos" in notifications(hass)["washer_plan"]["message"]
     assert "Not on the washer yet" in _card(hass)
 
     washer.refuse = False

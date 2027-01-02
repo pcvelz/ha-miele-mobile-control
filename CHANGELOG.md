@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0
+
+An empty TwinDos is an answer, not a mystery.
+
+- **`set_program` can return its outcome.** Call it with `response_variable` and a refusal
+  comes back as `accepted: false` with a fixed `reason` (such as `twindos_empty`,
+  `not_offered`, `not_armed`) and a readable `message`, so an automation can act on it.
+  Without a response variable a refusal is an error, as before.
+- **An empty TwinDos is recognised and named**, from a capture of a real washer with an empty
+  container, and the message says what to do: refill, or wash with `twindos: off`.
+- **`twindos: off` works with an empty TwinDos.** It used to be refused because the setting
+  was locked, although nothing was dosed anyway.
+- **Diagnostics.** Settings → Devices & services → Miele Mobile Control → Download
+  diagnostics gives the washer's state and raw objects, without your account or the serial
+  number. Home Assistant adds a list of your installed integrations to that file.
+- The play planner example shows the reason of a refused plan.
+
 ## 0.3.0
 
 Say which extras you insist on, and a planner to copy.

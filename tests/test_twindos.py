@@ -9,11 +9,15 @@ captured Cottons context shows colours with both containers changeable
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
 import pytest
 
 from custom_components.miele_mobile_control import const, washer
 from custom_components.miele_mobile_control.dop2 import decode
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def ctx_fields(fixtures, values=None, masks=None):
@@ -142,6 +146,53 @@ def test_refused_unless_both_containers_changeable(fixtures, kwargs):
                 washer.parse_context(ctx_fields(fixtures, masks=masks)),
                 **{k: v for k, v in kwargs.items() if k != "dosing_defaults"},
             )
+
+
+def empty_fields(fixtures, info=(3,)):
+    """TwinDos as an empty one reads: nothing dosed, nothing changeable, and a reason."""
+    fields = ctx_fields(fixtures, values=[0, 0], masks=[0, 0])
+    fields[3][1][15][1][5][1] = list(info)
+    return fields
+
+
+def test_captured_empty_twindos():
+    """A real WSI863 with an empty container, Cottons 40 °C selected (diagnostics download)."""
+    capture = json.loads((FIXTURES / "wsi863_twindos_empty.json").read_text())
+    leaves = capture["washers"][0]["leaves"]
+    fields = decode(bytes.fromhex(leaves["2_1574_0_1"]))[1]
+    context = washer.parse_context(fields)
+    assert (context.prog_id, context.temperature.current) == (1, 40)
+    assert [(c.mask, c.current) for c in context.dosing.containers] == [(0, 0), (0, 0)]
+    assert context.dosing.not_adjustable_info == [0, 3]
+    with pytest.raises(washer.DosingUnavailableError) as caught:
+        washer.validate_parameters(context, twindos="colours")
+    assert caught.value.reason == "twindos_empty"
+    # The rest of the program is still there, and a wash without liquid goes through.
+    assert all(context.extras[name].offered for name in ("soak", "gentle", "extra_quiet", "rinse_hold"))
+    selection = decode(bytes.fromhex(leaves["2_1577_0_0"]))[1]
+    built = washer.build_parameters(selection, fields, twindos="off", extras={"soak": True})
+    assert written(built) == [0, 0]
+
+
+@pytest.mark.parametrize("info,reason", [
+    ((3,), "twindos_empty"), ((4,), "twindos_empty"), ((2, 4), "twindos_empty"),
+    ((1,), "twindos_not_configured"), ((2,), "twindos_detergent_unsuitable"),
+    ((), "twindos_not_changeable"), ((99,), "twindos_not_changeable"),
+])
+def test_refusal_names_its_reason(fixtures, info, reason):
+    context = washer.parse_context(empty_fields(fixtures, info))
+    with pytest.raises(washer.DosingUnavailableError) as caught:
+        washer.validate_parameters(context, twindos="colours")
+    assert caught.value.reason == reason
+    assert ("Refill" in str(caught.value)) == (reason == "twindos_empty")
+
+
+@pytest.mark.parametrize("kwargs", [{"twindos": "off"}, {"detergent": False}])
+def test_off_is_fine_when_nothing_is_dosed_anyway(fixtures, kwargs):
+    """An empty TwinDos must not stop a wash without laundry liquid."""
+    washer.validate_parameters(washer.parse_context(empty_fields(fixtures)), **kwargs)
+    built = washer.build_parameters(sel_fields(fixtures), empty_fields(fixtures), **kwargs)
+    assert written(built) == [0, 0]
 
 
 def test_no_twindos_request_copies_the_washer_values(fixtures):

@@ -208,6 +208,14 @@ class NotOfferedError(ValueError):
     """The washer does not offer the requested value for this program."""
 
 
+class DosingUnavailableError(NotOfferedError):
+    """TwinDos cannot dose now; *reason* is a fixed word for automations."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 class NoProgramError(ValueError):
     """The appliance shows no program to set."""
 
@@ -297,6 +305,16 @@ NOT_ADJUSTABLE_INFO: dict[int, str] = {
     3: "container is not available",
     4: "container is empty",
 }
+
+# The same codes as a fixed word, most useful first when several apply.
+# Code 3 was read on a WSI863 whose second container was empty, so 3 and 4
+# mean the same to the user: refill.
+DOSING_REASONS: tuple[tuple[int, str], ...] = (
+    (4, "twindos_empty"),
+    (3, "twindos_empty"),
+    (1, "twindos_not_configured"),
+    (2, "twindos_detergent_unsuitable"),
+)
 
 
 @dataclass
@@ -462,6 +480,15 @@ def twindos_writable(dosing: Dosing | None) -> bool:
     )
 
 
+def dosing_reason(dosing: Dosing | None) -> str:
+    """The fixed word for why TwinDos dosing cannot be changed."""
+    codes = dosing.not_adjustable_info if dosing else []
+    return next(
+        (reason for code, reason in DOSING_REASONS if code in codes),
+        "twindos_not_changeable",
+    )
+
+
 def detergent_refusal(dosing: Dosing | None) -> str:
     """Why TwinDos dosing cannot be changed for this program.
 
@@ -475,9 +502,14 @@ def detergent_refusal(dosing: Dosing | None) -> str:
         if i in NOT_ADJUSTABLE_INFO
     ]
     detail = f" ({', '.join(reasons)})" if reasons else ""
+    advice = (
+        ". Refill TwinDos, or wash without its laundry liquid (twindos: off)"
+        if dosing_reason(dosing) == "twindos_empty"
+        else ""
+    )
     return (
         "TwinDos dosing is not changeable for this program; it needs two "
-        "changeable containers" + detail
+        "changeable containers" + detail + advice
     )
 
 
@@ -488,13 +520,26 @@ TWINDOS_RESTORE_REFUSAL = (
 )
 
 
-def _require_changeable_dosing(ctx: ProgramContext, requested: bool) -> None:
-    """Raise NotOfferedError when a TwinDos write was requested but the
-    program does not offer exactly two changeable containers."""
-    if not requested:
+def _already_off(
+    dosing: Dosing | None, detergent: bool | None, twindos: str | None
+) -> bool:
+    """Off is asked for and nothing is dosed anyway, e.g. an empty TwinDos."""
+    wants_off = twindos == "off" or (twindos is None and detergent is False)
+    return wants_off and twindos_mode(dosing_values(dosing)) == "off"
+
+
+def _require_changeable_dosing(
+    ctx: ProgramContext, detergent: bool | None, twindos: str | None
+) -> None:
+    """Raise DosingUnavailableError when a TwinDos change was requested but
+    the program does not offer exactly two changeable containers."""
+    if detergent is None and twindos is None:
         return
-    if not twindos_writable(ctx.dosing):
-        raise NotOfferedError(detergent_refusal(ctx.dosing))
+    if twindos_writable(ctx.dosing) or _already_off(ctx.dosing, detergent, twindos):
+        return
+    raise DosingUnavailableError(
+        detergent_refusal(ctx.dosing), dosing_reason(ctx.dosing)
+    )
 
 
 def twindos_target(
@@ -616,7 +661,7 @@ def validate_parameters(
                 f"option {name!r} is locked for this program and cannot be "
                 f"changed; offered: {offered}"
             )
-    _require_changeable_dosing(ctx, detergent is not None or twindos is not None)
+    _require_changeable_dosing(ctx, detergent, twindos)
 
 
 def build_parameters(
@@ -653,7 +698,7 @@ def build_parameters(
     ctx = parse_context(ctx_fields)
     if not ctx.prog_id:
         raise NoProgramError("the appliance shows no program to set")
-    _require_changeable_dosing(ctx, detergent is not None or twindos is not None)
+    _require_changeable_dosing(ctx, detergent, twindos)
 
     para_ctx = ctx_fields[3][1]
     sel_fields[1][1] = ctx.prog_id

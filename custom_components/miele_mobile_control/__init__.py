@@ -20,7 +20,13 @@ from homeassistant.const import (
     CONF_EMAIL,
     CONF_PASSWORD,
 )
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -51,9 +57,24 @@ from .const import (
 from .coordinator import MieleConfigEntry, MieleCoordinator
 from .power import PowerProfiles
 from .profile import plugs_from_options
-from .washer import validate_parameters
+from .washer import (
+    DosingUnavailableError,
+    NotOfferedError,
+    StartRefusedError,
+    WriteNotConfirmedError,
+    validate_parameters,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class RefusedError(HomeAssistantError):
+    """set_program cannot run now; *reason* is a fixed word for automations."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
 
 # A target in the action call: the washer's device, or an entity of it.
 # Home Assistant merges the target keys into the service data before the
@@ -166,13 +187,30 @@ def _async_setup_services(hass: HomeAssistant) -> None:
     if hass.services.has_service(DOMAIN, SERVICE_SET_PROGRAM):
         return
 
-    async def _async_set_program(call: ServiceCall) -> None:
+    async def _async_set_program(call: ServiceCall) -> ServiceResponse:
         device_ids = _async_target_device_ids(hass, call)
         coordinator, fab, name = _coordinator_for_device(hass, device_ids[0])
-        await _async_run_set_program(coordinator, fab, name, call.data)
+        try:
+            await _async_run_set_program(coordinator, fab, name, call.data)
+        except HomeAssistantError as err:
+            # Asked for its outcome, a refusal is an answer and not an error.
+            if not call.return_response:
+                raise
+            return {
+                "accepted": False,
+                "reason": _refusal_reason(err),
+                "message": str(err),
+            }
+        if not call.return_response:
+            return None
+        return {"accepted": True, "reason": None, "message": None}
 
     hass.services.async_register(
-        DOMAIN, SERVICE_SET_PROGRAM, _async_set_program, schema=SET_PROGRAM_SCHEMA
+        DOMAIN,
+        SERVICE_SET_PROGRAM,
+        _async_set_program,
+        schema=SET_PROGRAM_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
 
     async def _async_forget_profile(call: ServiceCall) -> None:
@@ -195,6 +233,20 @@ def _async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN, SERVICE_FORGET_PROFILE, _async_forget_profile,
         schema=FORGET_PROFILE_SCHEMA,
     )
+
+
+def _refusal_reason(err: HomeAssistantError) -> str:
+    """The fixed word an automation can act on for a refused set_program."""
+    cause = err if isinstance(err, RefusedError) else err.__cause__
+    if isinstance(cause, (RefusedError, DosingUnavailableError)):
+        return cause.reason
+    if isinstance(cause, WriteNotConfirmedError):
+        return "not_confirmed"
+    if isinstance(cause, StartRefusedError):
+        return "start_refused"
+    if isinstance(cause, NotOfferedError):
+        return "not_offered"
+    return "failed"
 
 
 def _async_target_device_ids(hass: HomeAssistant, call: ServiceCall) -> list[str]:
@@ -262,11 +314,12 @@ async def _async_run_set_program(
     """
     washer = coordinator.data_for(fab)
     if washer is None or not washer.reachable:
-        raise HomeAssistantError(f"{name} is not reachable")
+        raise RefusedError(f"{name} is not reachable", "not_reachable")
     if not washer.armed or washer.status not in (2, 3):
-        raise HomeAssistantError(
+        raise RefusedError(
             "Switch the washer on and arm Mobile Start at the machine, "
-            "then try again"
+            "then try again",
+            "not_armed",
         )
 
     # Read the program context straight from the washer: a coordinator

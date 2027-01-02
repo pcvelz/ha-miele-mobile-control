@@ -171,6 +171,22 @@ actions:
 - **Optional extras:** `optional_extras` takes the same names. They are switched on when the program offers them and lets them be changed, and skipped when it does not, where an extra under `extras` would be refused. With either list given, every extra in neither goes off.
 - **A value the program does not offer is refused**, with a message that names the value and lists what is offered. If the washer is already on that program, nothing is written. If the call also switches to a different program, the options can only be checked once the washer shows that program: the program is then changed, the options are not applied, and the error says so.
 - **Laundry liquid:** `twindos` takes `off`, `whites` or `colours`; `detergent: false` is the same as `twindos: off`, and `detergent: true` brings back the last Whites or Colours choice the integration saw on this washer (refused when it has seen none). Giving both with values that contradict each other, such as `detergent: true` with `twindos: off`, is refused. Either one is refused unless the washer lets both TwinDos containers be changed for the program. Like every option, the result is read back from the machine.
+- **Ask for the outcome** with `response_variable`, and a refusal is an answer instead of an error:
+
+  ```yaml
+  - action: miele_mobile_control.set_program
+    target:
+      entity_id: select.wsi863_program
+    data:
+      program: Cottons
+      twindos: colours
+    response_variable: washer
+  # washer.accepted: false
+  # washer.reason:   twindos_empty
+  # washer.message:  readable text, good for a notification
+  ```
+
+  Reasons: `twindos_empty` (refill, or use `twindos: "off"`), `twindos_not_configured`, `twindos_detergent_unsuitable`, `twindos_not_changeable`, `not_offered`, `not_armed`, `not_reachable`, `not_confirmed`, `start_refused`, `failed`. A wrong target in the call itself stays an error.
 - **Changes in quick succession** are applied one after another, so none is lost.
 - `program` takes a name or a program number. `eco: true` picks the eco variant of the given temperature.
 
@@ -335,7 +351,8 @@ The official integration uses Miele's public 3rd Party API. For a washing machin
 - **Setup refuses the account.** Check e-mail, password and country. Accounts in a country that Miele has moved to its newer sign-in cannot log in yet.
 - **Temperature, spin or extras jumped back.** Choosing a program resets them to that program's defaults. Set the program first, then the options.
 - **A change took a few seconds to show.** Each change is sent to the machine and read back; that takes up to about 8 seconds.
-- **Something else.** Turn on debug logging, reproduce it, and open an [issue](https://github.com/pcvelz/ha-miele-mobile-control/issues) with the log:
+- **The laundry liquid is refused.** TwinDos is empty or a container is missing: the washer then locks the setting. Refill it, or wash with TwinDos off.
+- **Something else.** Turn on debug logging, reproduce it, and open an [issue](https://github.com/pcvelz/ha-miele-mobile-control/issues) with the log. The integration's **Download diagnostics** adds what the washer answered; it leaves out your account and serial number, but Home Assistant lists your other integrations in it, so look through it first.
 
   ```yaml
   logger:
