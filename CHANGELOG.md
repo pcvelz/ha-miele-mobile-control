@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.0
+## 0.3.0
 
-An empty TwinDos is an answer, not a mystery.
+Say which extras you insist on, get an answer when the washer refuses, and a planner to copy.
 
 - **`set_program` can return its outcome.** Call it with `response_variable` and a refusal
   comes back as `accepted: false` with a fixed `reason` (such as `twindos_empty`,
@@ -15,12 +15,6 @@ An empty TwinDos is an answer, not a mystery.
 - **Diagnostics.** Settings → Devices & services → Miele Mobile Control → Download
   diagnostics gives the washer's state and raw objects, without your account or the serial
   number. Home Assistant adds a list of your installed integrations to that file.
-- The play planner example shows the reason of a refused plan.
-
-## 0.3.0
-
-Say which extras you insist on, and a planner to copy.
-
 - **`set_program` takes `optional_extras`**: switched on when the selected program offers
   them and lets them be changed, skipped when it does not. `extras` keeps its meaning: an
   extra listed there that the program does not offer is refused. Use `extras` for what you
@@ -28,7 +22,7 @@ Say which extras you insist on, and a planner to copy.
   either one given, every extra in neither list goes off.
 - **Example: a play planner** (`examples/play_planner/`), a package and a dashboard section
   with stock cards. Pick a program and a start time, press Play, and the washer holds the
-  wash on its own timer. Nothing is sent without a Play, and a refused plan is reported.
+  wash on its own timer. Nothing is sent without a Play, and a refused plan is reported with its reason.
 
 ## 0.2.1
 
